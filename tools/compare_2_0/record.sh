@@ -21,6 +21,9 @@ shift
 ROS_SETUP=${ROS_SETUP:-/opt/ros/jazzy/setup.bash}
 OLD_SETUP=${OLD_SETUP:-/workspaces/lab_ws/install/setup.bash}
 NEW_SETUP=${NEW_SETUP:-$HOME/mocap_port_ws/install/setup.bash}
+# Optional parameter file for the 2.0 driver (default: its pic4ser_vicon.yaml),
+# e.g. NEW_PARAMS=$PWD/vicon_push.yaml for ServerPush.
+NEW_PARAMS=${NEW_PARAMS:+$(realpath "$NEW_PARAMS")}
 export ROS_DOMAIN_ID=${COMPARE_DOMAIN_ID:-77}
 export ROS_AUTOMATIC_DISCOVERY_RANGE=${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
 LOG=$(dirname "$(realpath -m "$OUT")")/$(basename "$OUT")_logs
@@ -57,7 +60,7 @@ in_ws "$OLD_SETUP" ros2 launch mocap4r2_vicon_driver mocap4r2_vicon_driver_launc
 pids+=($!)
 echo "domain $ROS_DOMAIN_ID: starting 2.0 driver in /v2 ($NEW_SETUP)"
 in_ws "$NEW_SETUP" ros2 launch mocap4r2_vicon_driver pic4ser_vicon.launch.yaml \
-  namespace:=v2 >"$LOG/new_driver.log" 2>&1 </dev/null &
+  namespace:=v2 ${NEW_PARAMS:+params_file:="$NEW_PARAMS"} >"$LOG/new_driver.log" 2>&1 </dev/null &
 pids+=($!)
 
 for topic in /rigid_bodies /v2/rigid_bodies; do

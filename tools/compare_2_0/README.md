@@ -31,6 +31,20 @@ A useful recording (a few minutes):
 - a few **occlusions** (cover the markers, walk in front of the cameras);
 - people (`U_*` subjects) standing and walking.
 
+### 2.0 driver in ServerPush mode
+
+The 2.0 driver pulls frames by default (`stream_mode: ClientPullPreFetch`): one
+frame per network round trip, so over the VPN it skips frames (about 10% in
+`compare_02`, twice the old driver's). To record the 2.0 driver streaming every
+frame instead:
+
+```bash
+NEW_PARAMS=$PWD/vicon_push.yaml ./record.sh ~/bags/compare_03
+```
+
+The old driver runs in the same session as the common reference, so compare
+the "2.0 vs old" rows of this recording with those of a pull recording.
+
 ## 2. Replay
 
 ```bash

@@ -183,21 +183,28 @@ def load_estimators(replay_dir):
                         p.velocity.x, p.velocity.y))
             else:
                 p, t = msg.pose.pose.position, msg.twist.twist
+                q = msg.pose.pose.orientation
+                yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
                 odom[topic].append((stamp_s(msg.header), p.x, p.y, t.linear.x, t.linear.y,
-                                    t.angular.z))
-        est[v] = {'odom': {k: np.array(x).reshape(-1, 6) for k, x in odom.items()},
+                                    t.angular.z, yaw))
+        est[v] = {'odom': {k: np.array(x).reshape(-1, 7) for k, x in odom.items()},
                   'people': {k: np.array(x) for k, x in people.items()}}
     return est
 
 
-def stationary_mask(t, x, y, half_window=0.1, thresh=0.01):
-    """True where the position moves < thresh m/s over +-half_window s."""
+def stationary_mask(t, x, y, yaw=None, half_window=0.1, thresh=0.01, yaw_thresh=0.02):
+    """True where the position moves < thresh m/s and, if given, the heading
+    turns < yaw_thresh rad/s over +-half_window s (a turn in place is motion)."""
     if len(t) < 3:
         return np.zeros(len(t), bool)
     lo = np.searchsorted(t, t - half_window)
     hi = np.clip(np.searchsorted(t, t + half_window), 0, len(t) - 1)
     dt = t[hi] - t[lo]
-    v = np.hypot(x[hi] - x[lo], y[hi] - y[lo]) / np.where(dt > 0, dt, np.nan)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        v = np.hypot(x[hi] - x[lo], y[hi] - y[lo]) / np.where(dt > 0, dt, np.nan)
+        if yaw is not None:
+            dyaw = np.abs(np.angle(np.exp(1j * (yaw[hi] - yaw[lo]))))
+            v = np.where(dyaw / np.where(dt > 0, dt, np.nan) < yaw_thresh, v, np.inf)
     # A held sample (the node repeating the last pose during an occlusion) is
     # not a stationary target: its velocity is the filter's, not a measurement.
     held = np.r_[False, (np.diff(x) == 0) & (np.diff(y) == 0)]
@@ -209,7 +216,7 @@ def roughness(t, s, nominal_dt):
     if len(s) < 3:
         return float('nan')
     d2 = s[2:] - 2 * s[1:-1] + s[:-2]
-    ok = (t[2:] - t[:-2]) < 3 * nominal_dt
+    ok = ((t[2:] - t[:-2]) < 3 * nominal_dt) & np.isfinite(d2)
     return float(np.sqrt(np.mean(d2[ok] ** 2))) if ok.any() else float('nan')
 
 
@@ -218,11 +225,17 @@ def max_speed_jump(t, x, y):
         return float('nan')
     dt = np.diff(t)
     step = np.hypot(np.diff(x), np.diff(y))
-    return float(np.max(step / np.where(dt > 0, dt, np.nan)))
+    ok = dt > 0  # repeated stamps (same frame twice) have no speed
+    return float(np.max(step[ok] / dt[ok])) if ok.any() else float('nan')
 
 
-def near(x, y, px, py, tol=0.05):
-    return int(np.sum(np.hypot(x - px, y - py) < tol))
+def near(x, y, px, py, tol=0.05, jump=0.2):
+    """Jumps to the mocap origin: a sample within tol of it while the previous
+    one was more than jump away (an untracked body taken as a pose). A body
+    that really drives through the origin arrives there smoothly."""
+    at = np.hypot(x - px, y - py) < tol
+    prev_far = np.r_[False, np.hypot(np.diff(x), np.diff(y)) > jump]
+    return int(np.sum(at & prev_far))
 
 
 def span(a):
@@ -262,7 +275,7 @@ def estimator_report(est, origin, lines, record_span):
             else:
                 n = a
         # Stationary windows from the (shared) positions of the 2.0 stream.
-        m_new = stationary_mask(n[:, 0], n[:, 1], n[:, 2])
+        m_new = stationary_mask(n[:, 0], n[:, 1], n[:, 2], n[:, 6])
         key_n = {(round(r[1], 6), round(r[2], 6)): i for i, r in enumerate(n)}
         m_old = np.array([m_new[key_n[(round(r[1], 6), round(r[2], 6))]]
                           if (round(r[1], 6), round(r[2], 6)) in key_n else False for r in o])
@@ -290,7 +303,7 @@ def estimator_report(est, origin, lines, record_span):
             f'{max_speed_jump(n[:, 0], n[:, 1], n[:, 2]):.2f}')
         row('  gaps > 0.1 s (occlusion holds)', int(np.sum(np.diff(o[:, 0]) > 0.1)),
             int(np.sum(np.diff(n[:, 0]) > 0.1)))
-        row('  poses at the mocap origin', near(o[:, 1], o[:, 2], *origin),
+        row('  jumps to the mocap origin', near(o[:, 1], o[:, 2], *origin),
             near(n[:, 1], n[:, 2], *origin))
 
     names = sorted(set(est['old']['people']) | set(est['new']['people']))
@@ -313,11 +326,12 @@ def estimator_report(est, origin, lines, record_span):
                           near(a[:, 1], a[:, 2], *origin)))
         for i, label in enumerate(('  speed stationary std / max', '  speed roughness',
                                    '  max position speed between messages [m/s]',
-                                   '  positions at the mocap origin')):
+                                   '  jumps to the mocap origin')):
             row(label, stats[0][i], stats[1][i])
     lines += ['## Estimators (replay, same filter parameters)', ''] + rows + [
         '',
-        'Stationary samples exclude holds (a pose repeated during an occlusion). '
+        'Stationary samples: position < 1 cm/s and (robot) heading < 0.02 rad/s over '
+        '+-0.1 s, excluding holds (a pose repeated during an occlusion). '
         '"Max position speed between messages" includes the jump when a held pose '
         'is released, about speed x occlusion time / one frame.', '']
     return keys

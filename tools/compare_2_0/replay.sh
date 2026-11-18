@@ -38,6 +38,23 @@ stop() { for p in "$@"; do kill -INT -- "-$p" 2>/dev/null || true; done
          for p in "$@"; do wait "$p" 2>/dev/null || true; done; }
 in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@" </dev/null; }
 
+# Job groups still running: stopped on any exit, Ctrl-C included. (Without
+# this, an interrupted replay left its estimators subscribed on the domain and
+# the next replay processed every frame twice.)
+live=()
+trap '[[ ${#live[@]} -gt 0 ]] && stop "${live[@]}"' EXIT
+trap 'exit 130' INT TERM
+
+# Refuse to share the domain with other nodes: they would add to (or take
+# from) the replayed topics without any error.
+busy=$(in_ws "$NEW_SETUP" ros2 node list --no-daemon --spin-time 2 2>/dev/null || true)
+if [[ -n "$busy" ]]; then
+  echo "ROS domain $ROS_DOMAIN_ID is in use (left over from an earlier run?):" >&2
+  echo "$busy" | sed 's/^/  /' >&2
+  echo "stop those nodes, or use another domain: REPLAY_DOMAIN_ID=<id> $0 ..." >&2
+  exit 1
+fi
+
 run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
   local v=$1 setup=$2 topic=$3 body=$4 pids=()
   echo "== $v: $topic -> estimators ($setup)"
@@ -60,9 +77,10 @@ run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
   in_ws "$NEW_SETUP" ros2 bag record --use-sim-time -o "$OUT/$v" --topics \
     /vicon/odom /vicon/odom_filtered /vicon/people >"$OUT/${v}_record.log" 2>&1 </dev/null &
   local rec=$!
+  live=("$rec" "${pids[@]}")
   in_ws "$NEW_SETUP" timeout 20 bash -c \
     'until ros2 node list 2>/dev/null | grep -q mocap4r2_people; do sleep 0.2; done' \
-    || { echo "estimators did not start, see $OUT/${v}_*.log"; stop "$rec" "${pids[@]}"; exit 1; }
+    || { echo "estimators did not start, see $OUT/${v}_*.log"; exit 1; }
   sleep 2  # discovery between the player and the subscribers
   local remap=()
   [[ "$topic" != /rigid_bodies ]] && remap=(--remap "$topic:=/rigid_bodies")
@@ -71,6 +89,7 @@ run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
   sleep 1
   stop "$rec"
   stop "${pids[@]}"
+  live=()
 }
 
 run old "$OLD_SETUP" /rigid_bodies "$OLD_BODY"

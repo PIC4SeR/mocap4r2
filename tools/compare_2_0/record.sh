@@ -30,6 +30,16 @@ mkdir -p "$LOG"
 # set -u off while sourcing: ROS setup scripts read unset variables.
 in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@" </dev/null; }
 
+# Refuse to share the domain with other nodes (e.g. drivers left over from an
+# earlier run): a second publisher on a recorded topic corrupts the bag silently.
+busy=$(in_ws "$NEW_SETUP" ros2 node list --no-daemon --spin-time 2 2>/dev/null || true)
+if [[ -n "$busy" ]]; then
+  echo "ROS domain $ROS_DOMAIN_ID is in use (left over from an earlier run?):" >&2
+  echo "$busy" | sed 's/^/  /' >&2
+  echo "stop those nodes, or use another domain: COMPARE_DOMAIN_ID=<id> $0 ..." >&2
+  exit 1
+fi
+
 pids=()
 stop() { for p in "$@"; do kill -INT -- "-$p" 2>/dev/null || true; done
          for p in "$@"; do wait "$p" 2>/dev/null || true; done; }

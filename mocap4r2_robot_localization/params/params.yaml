@@ -6,7 +6,7 @@
       odom_frame: 'odom'
       robot_frame: 'base_link'
       mocap_frame: 'base_mocap_link'
-      rigid_body_name: 'Jackal.Jackal'
+      rigid_body_name: 'Jackal'      # Vicon 2.0 driver: subject name only (was 'Jackal.Jackal')
       rigid_body_topic: '/rigid_bodies'   # absolute: shared mocap input, same for every robot
       odometry_topic: 'vicon/odom'             # relative: lands under the node namespace (multirobot)
       odometry_filtered_topic: 'vicon/odom_filtered'  # relative: same reason

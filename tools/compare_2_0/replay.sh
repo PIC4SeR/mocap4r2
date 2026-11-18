@@ -14,7 +14,10 @@
 # Usage: replay.sh <record_bag> <out_dir>
 set -euo pipefail
 set -m  # job control: each background job gets its own process group, so
-        # "kill -INT -- -PGID" reaches the program behind the in_ws wrapper
+        # "kill -INT -- -PGID" reaches the program behind the in_ws wrapper.
+        # Every command reads stdin from /dev/null (in_ws): under set -m a script's
+        # jobs, foreground ones included, do not own the terminal, and a job that
+        # touches it (ros2 bag's keyboard handler) is stopped by SIGTTOU.
 
 BAG=$(realpath "${1:?usage: replay.sh <record_bag> <out_dir>}")
 OUT=${2:?usage: replay.sh <record_bag> <out_dir>}
@@ -33,7 +36,7 @@ for v in old new; do [[ -e "$OUT/$v" ]] && { echo "$OUT/$v exists" >&2; exit 1; 
 
 stop() { for p in "$@"; do kill -INT -- "-$p" 2>/dev/null || true; done
          for p in "$@"; do wait "$p" 2>/dev/null || true; done; }
-in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@"; }
+in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@" </dev/null; }
 
 run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
   local v=$1 setup=$2 topic=$3 body=$4 pids=()
@@ -42,20 +45,20 @@ run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
     --x "${B2R[0]}" --y "${B2R[1]}" --z "${B2R[2]}" \
     --yaw "${B2R[3]}" --pitch "${B2R[4]}" --roll "${B2R[5]}" \
     --frame-id base_link --child-frame-id base_mocap_link \
-    --ros-args -r __node:=body_tf >/dev/null 2>&1 &
+    --ros-args -r __node:=body_tf >/dev/null 2>&1 </dev/null &
   pids+=($!)
   in_ws "$setup" ros2 run tf2_ros static_transform_publisher \
-    --frame-id odom --child-frame-id base_link --ros-args -r __node:=odom_tf >/dev/null 2>&1 &
+    --frame-id odom --child-frame-id base_link --ros-args -r __node:=odom_tf >/dev/null 2>&1 </dev/null &
   pids+=($!)
   in_ws "$setup" ros2 run mocap4r2_robot_localization localization_program --ros-args \
     --params-file "$PARAMS" -p use_sim_time:=true -p "rigid_body_name:=$body" \
-    >"$OUT/${v}_localization.log" 2>&1 &
+    >"$OUT/${v}_localization.log" 2>&1 </dev/null &
   pids+=($!)
   in_ws "$setup" ros2 run mocap4r2_people people_program --ros-args \
-    --params-file "$PARAMS" -p use_sim_time:=true >"$OUT/${v}_people.log" 2>&1 &
+    --params-file "$PARAMS" -p use_sim_time:=true >"$OUT/${v}_people.log" 2>&1 </dev/null &
   pids+=($!)
-  in_ws "$NEW_SETUP" ros2 bag record --use-sim-time -o "$OUT/$v" \
-    /vicon/odom /vicon/odom_filtered /vicon/people >"$OUT/${v}_record.log" 2>&1 &
+  in_ws "$NEW_SETUP" ros2 bag record --use-sim-time -o "$OUT/$v" --topics \
+    /vicon/odom /vicon/odom_filtered /vicon/people >"$OUT/${v}_record.log" 2>&1 </dev/null &
   local rec=$!
   in_ws "$NEW_SETUP" timeout 20 bash -c \
     'until ros2 node list 2>/dev/null | grep -q mocap4r2_people; do sleep 0.2; done' \

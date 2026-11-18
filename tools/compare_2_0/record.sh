@@ -11,7 +11,10 @@
 # second /rigid_bodies publisher to a running experiment. Ctrl-C to stop.
 set -euo pipefail
 set -m  # job control: each background job gets its own process group, so
-        # "kill -INT -- -PGID" reaches the program behind the in_ws wrapper
+        # "kill -INT -- -PGID" reaches the program behind the in_ws wrapper.
+        # Every command reads stdin from /dev/null (in_ws): under set -m a script's
+        # jobs, foreground ones included, do not own the terminal, and a job that
+        # touches it (ros2 bag's keyboard handler) is stopped by SIGTTOU.
 
 OUT=${1:?usage: record.sh <output_bag_dir> [extra topics...]}
 shift
@@ -25,7 +28,7 @@ mkdir -p "$LOG"
 [[ -e "$OUT" ]] && { echo "$OUT exists" >&2; exit 1; }
 
 # set -u off while sourcing: ROS setup scripts read unset variables.
-in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@"; }
+in_ws() { local setup=$1; shift; bash -c "set +u; source $ROS_SETUP; source $setup; exec \"\$@\"" _ "$@" </dev/null; }
 
 pids=()
 stop() { for p in "$@"; do kill -INT -- "-$p" 2>/dev/null || true; done
@@ -35,15 +38,16 @@ cleanup() {
   stop "${pids[@]:2}"; stop "${pids[@]:0:2}"
   echo "logs: $LOG"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT TERM   # Ctrl-C: exit, and the EXIT trap cleans up once
 
 echo "domain $ROS_DOMAIN_ID: starting old driver ($OLD_SETUP)"
 in_ws "$OLD_SETUP" ros2 launch mocap4r2_vicon_driver mocap4r2_vicon_driver_launch.py \
-  launch_rviz:=False >"$LOG/old_driver.log" 2>&1 &
+  launch_rviz:=False >"$LOG/old_driver.log" 2>&1 </dev/null &
 pids+=($!)
 echo "domain $ROS_DOMAIN_ID: starting 2.0 driver in /v2 ($NEW_SETUP)"
 in_ws "$NEW_SETUP" ros2 launch mocap4r2_vicon_driver pic4ser_vicon.launch.yaml \
-  namespace:=v2 >"$LOG/new_driver.log" 2>&1 &
+  namespace:=v2 >"$LOG/new_driver.log" 2>&1 </dev/null &
 pids+=($!)
 
 for topic in /rigid_bodies /v2/rigid_bodies; do
@@ -57,7 +61,7 @@ for topic in /rigid_bodies /v2/rigid_bodies; do
 done
 
 echo "recording to $OUT (Ctrl-C to stop)"
-in_ws "$NEW_SETUP" ros2 bag record -o "$OUT" \
-  /rigid_bodies /v2/rigid_bodies /diagnostics "$@" >"$LOG/record.log" 2>&1 &
+in_ws "$NEW_SETUP" ros2 bag record -o "$OUT" --topics \
+  /rigid_bodies /v2/rigid_bodies /diagnostics "$@" >"$LOG/record.log" 2>&1 </dev/null &
 pids+=($!)
 wait "${pids[-1]}"

@@ -279,9 +279,15 @@ def estimator_report(est, origin, lines, record_span):
         key_n = {(round(r[1], 6), round(r[2], 6)): i for i, r in enumerate(n)}
         m_old = np.array([m_new[key_n[(round(r[1], 6), round(r[2], 6))]]
                           if (round(r[1], 6), round(r[2], 6)) in key_n else False for r in o])
-        row('  samples stationary', int(m_old.sum()), int(m_new.sum()))
+        # Stationary statistics on the SAME frames (present in both outputs and
+        # stationary): each stream drops different frames, and a frame after a
+        # drop is much noisier, so unpaired sets are not comparable.
+        pr = [(i, key_n[(round(r[1], 6), round(r[2], 6))]) for i, r in enumerate(o)
+              if (round(r[1], 6), round(r[2], 6)) in key_n]
+        pr = np.array([(i, j) for i, j in pr if m_new[j]], dtype=int).reshape(-1, 2)
+        row('  samples stationary (paired: same frames in both)', len(pr), len(pr))
         for name, col in (('vx', 3), ('wz', 5)):
-            so, sn = o[m_old, col], n[m_new, col]
+            so, sn = o[pr[:, 0], col], n[pr[:, 1], col]
             row(f'  {name} stationary std / max abs',
                 f'{so.std():.4f} / {np.abs(so).max():.4f}' if len(so) else '-',
                 f'{sn.std():.4f} / {np.abs(sn).max():.4f}' if len(sn) else '-')

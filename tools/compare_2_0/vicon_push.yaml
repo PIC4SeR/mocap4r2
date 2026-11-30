@@ -1,0 +1,22 @@
+# pic4ser_vicon.yaml with ServerPush, for record.sh:
+#   NEW_PARAMS=$PWD/vicon_push.yaml ./record.sh ~/bags/compare_03
+# Keep in sync with mocap4r2_vicon_driver/config/pic4ser_vicon.yaml.
+/**/vicon_driver:                  # any namespace (a bare "vicon_driver:" only matches the root namespace)
+  ros__parameters:
+    host_name: "10.8.0.3"           # DataStream port 801 is the SDK default
+    timeout: 2.0
+    compensate_latency: true        # stamp = reception - latency reported by Vicon
+    # ClientPullPreFetch (upstream default): one frame per network round trip,
+    # skips frames on a slow link. ServerPush: every frame streamed, queued up
+    # to buffer_size (try it over the VPN: tools/compare_2_0 in mocap4r2).
+    stream_mode: "ServerPush"
+    buffer_size: 10                  # 100 ms at 100 Hz: absorbs bursts from the VPN
+    frame_id: "mocap"               # same root frame as before (Z-up, metres)
+    publish_markers: true
+    publish_rigid_bodies: true      # /rigid_bodies, one body per subject, named by subject only
+    publish_skeletons: false        # PIC4SeR subjects are single-segment rigid bodies
+    publish_tf: false
+    tf_prefix: ""
+    qos:
+      reliability: "reliable"
+      depth: 10

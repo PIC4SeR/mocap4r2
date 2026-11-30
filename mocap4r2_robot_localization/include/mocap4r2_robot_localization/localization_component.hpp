@@ -30,7 +30,7 @@
 #include <vector>
 #include <boost/optional.hpp>
 
-#include "mocap4r2_msgs/msg/rigid_bodies.hpp"
+#include "mocap4r2_interfaces/msg/rigid_bodies.hpp"
 #include "mocap4r2_robot_localization/cv_kalman.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -43,15 +43,18 @@ public:
   explicit LocalizationNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
 protected:
-  void rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedPtr msg);
+  void rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBodies::SharedPtr msg);
 
   geometry_msgs::msg::Pose get_pose_from_vector(const std::vector<double> & init_pos);
 
-  inline bool is_uninitialized(const geometry_msgs::msg::Pose & pose)
+  // Usable only when the driver reports the body as tracked AND its orientation
+  // is not degenerate. 2.0 drivers send an occluded body as an IDENTITY pose
+  // (w = 1) with tracking_valid = false, so the old all-zero-pose test alone
+  // would take the mocap origin as the robot pose.
+  inline bool is_tracked(const mocap4r2_interfaces::msg::RigidBody & rb)
   {
-    return pose.position.x == 0.0 && pose.position.y == 0.0 && pose.position.z == 0.0 &&
-           pose.orientation.x == 0.0 && pose.orientation.y == 0.0 && pose.orientation.z == 0.0 &&
-           pose.orientation.w == 0.0;
+    const auto & q = rb.pose.orientation;
+    return rb.tracking_valid && (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-6;
   }
 
   void compute_odometry(
@@ -63,7 +66,7 @@ protected:
   std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   std::shared_ptr<tf2_ros::StaticTransformBroadcaster> tf_static_broadcaster_;
 
-  rclcpp::Subscription<mocap4r2_msgs::msg::RigidBodies>::SharedPtr rigid_body_sub_;
+  rclcpp::Subscription<mocap4r2_interfaces::msg::RigidBodies>::SharedPtr rigid_body_sub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry_pub_;
   // Same odom but with the pose coasting on the filter prediction while a
   // measurement is gated (so a swap/teleport does not leak into the position).
@@ -84,7 +87,7 @@ protected:
   std::string rigid_body_topic_;
   std::string rigid_body_name_;
   std::string odometry_topic_;
-  mocap4r2_msgs::msg::RigidBody::SharedPtr last_valid_rigid_body_;
+  mocap4r2_interfaces::msg::RigidBody::SharedPtr last_valid_rigid_body_;
 
   tf2::Transform root2map_, map2root_; // root is the frame of the mocap system (in this case the origin of the vicon system)
   tf2::Transform mocap2robot_; // mocap is the frame of the mocap object robot is the base_link of the robot

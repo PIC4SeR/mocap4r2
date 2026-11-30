@@ -1,0 +1,30 @@
+# Estimator parameters shared by the old and the new pipeline during the
+# replay (replay.sh), so that only the driver/messages/port differ.
+# Values from real_test/real_experiments/config/vicon_profiles/params.yaml.
+# rigid_body_name and use_sim_time are set per run on the command line.
+/**:
+  ros__parameters:
+    root_frame: 'mocap'
+    map_frame: 'map'
+    init_root2map_xyzrpy: [2.2078, 1.791, 0.0, 0.0, 0.0, 0.0]
+    rigid_body_topic: '/rigid_bodies'
+    velocity_filter: 'kalman'
+    alpha: 0.1
+    kalman_process_noise: 1.0
+    kalman_measurement_noise: 0.01
+    kalman_gate: 25.0
+    kalman_max_coast: 10
+    # mocap4r2_robot_localization
+    odom_frame: 'odom'
+    robot_frame: 'base_link'
+    mocap_frame: 'base_mocap_link'
+    odometry_topic: 'vicon/odom'
+    odometry_filtered_topic: 'vicon/odom_filtered'
+    covariance:
+      pose: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+      twist: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+    # mocap4r2_people
+    rigid_body_prefix: 'U_'
+    people_topic: 'vicon/people'
+    people_filtered_topic: 'vicon/people_filtered'
+    publish_map: true

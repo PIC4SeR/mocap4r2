@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-#include "mocap4r2_msgs/msg/rigid_bodies.hpp"
+#include "mocap4r2_interfaces/msg/rigid_bodies.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "geometry_msgs/msg/twist.hpp"
@@ -46,7 +46,7 @@ public:
   explicit PeopleNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
 protected:
-  void rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedPtr msg);
+  void rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBodies::SharedPtr msg);
 
   void fill_person_msg(
     const std::string & person_name,
@@ -67,7 +67,7 @@ protected:
   std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   std::shared_ptr<tf2_ros::StaticTransformBroadcaster> tf_static_broadcaster_;
 
-  rclcpp::Subscription<mocap4r2_msgs::msg::RigidBodies>::SharedPtr rigid_body_sub_;
+  rclcpp::Subscription<mocap4r2_interfaces::msg::RigidBodies>::SharedPtr rigid_body_sub_;
   rclcpp::Publisher<people_msgs::msg::People>::SharedPtr people_pub_;
   // Same people but with positions coasting on the filter prediction while a
   // detection is gated (so a label swap does not leak into the position).
@@ -77,7 +77,7 @@ protected:
 
   std::string root_frame_;
   std::string map_frame_;
-  mocap4r2_msgs::msg::RigidBodies::SharedPtr last_valid_people_bodies_;
+  mocap4r2_interfaces::msg::RigidBodies::SharedPtr last_valid_people_bodies_;
 
   std::string rigid_body_topic_;
   std::string rigid_body_prefix_;

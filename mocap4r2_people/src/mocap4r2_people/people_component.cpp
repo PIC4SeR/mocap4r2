@@ -25,7 +25,7 @@
 #include <ranges>
 
 #include "mocap4r2_people/people_component.hpp"
-#include "mocap4r2_msgs/msg/rigid_body.hpp"
+#include "mocap4r2_interfaces/msg/rigid_body.hpp"
 
 #include "rclcpp/rclcpp.hpp"
 
@@ -104,7 +104,7 @@ PeopleNode::PeopleNode(const rclcpp::NodeOptions & options)
     }
   }
 
-  rigid_body_sub_ = create_subscription<mocap4r2_msgs::msg::RigidBodies>(
+  rigid_body_sub_ = create_subscription<mocap4r2_interfaces::msg::RigidBodies>(
     rigid_body_topic_, rclcpp::SensorDataQoS(),
     std::bind(&PeopleNode::rigid_bodies_callback, this, _1));
 
@@ -113,11 +113,11 @@ PeopleNode::PeopleNode(const rclcpp::NodeOptions & options)
     create_publisher<people_msgs::msg::People>(people_filtered_topic_, 10);
   pose_array_pub_ = create_publisher<geometry_msgs::msg::PoseArray>("pose_array", 10);
   valid_map2root_ = map_frame_ == root_frame_;
-  last_valid_people_bodies_ = std::make_shared<mocap4r2_msgs::msg::RigidBodies>();
+  last_valid_people_bodies_ = std::make_shared<mocap4r2_interfaces::msg::RigidBodies>();
 }
 
 void
-PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedPtr msg)
+PeopleNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBodies::SharedPtr msg)
 {
   if (!valid_map2root_) { // Find root2map (the mocap system origin in the map frame)
     try {
@@ -138,15 +138,24 @@ PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedP
   } else {
     // filter out the non valid elements
     auto people = std::ranges::filter_view(
-      msg->rigidbodies, [this](const mocap4r2_msgs::msg::RigidBody & rb) {
-        return rb.rigid_body_name.find(rigid_body_prefix_) != std::string::npos;
+      msg->rigid_bodies, [this](const mocap4r2_interfaces::msg::RigidBody & rb) {
+        return rb.name.find(rigid_body_prefix_) != std::string::npos;
       });
     
-    // mocap4r2_msgs::msg::RigidBodies::SharedPtr valid_people = std::make_shared<mocap4r2_msgs::msg::RigidBodies>();
+    // mocap4r2_interfaces::msg::RigidBodies::SharedPtr valid_people = std::make_shared<mocap4r2_interfaces::msg::RigidBodies>();
 
     
     for (const auto & person : people) {
-      // Check if the mocap is publishing the person pose and is not zero  
+      // Untracked (occluded) people keep their last valid pose. 2.0 drivers send
+      // them as an identity pose with tracking_valid = false, which the
+      // zero-quaternion check below would accept as a person at the origin.
+      if (!person.tracking_valid) {
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 2000, "Person %s not tracked by the mocap system",
+          person.name.c_str());
+        continue;
+      }
+      // Check if the mocap is publishing the person pose and is not zero
       tf2::Quaternion q;
       tf2::fromMsg(person.pose.orientation, q);
       if (q.length2() < 1e-6 ) {
@@ -157,20 +166,20 @@ PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedP
       }
       // obtain the person index in valid_people
       auto person_it = std::find_if(
-        last_valid_people_bodies_->rigidbodies.begin(), last_valid_people_bodies_->rigidbodies.end(),
-        [this, &person](const mocap4r2_msgs::msg::RigidBody & rb) {
-          return rb.rigid_body_name == person.rigid_body_name;
+        last_valid_people_bodies_->rigid_bodies.begin(), last_valid_people_bodies_->rigid_bodies.end(),
+        [this, &person](const mocap4r2_interfaces::msg::RigidBody & rb) {
+          return rb.name == person.name;
         });
 
-      if (person_it == last_valid_people_bodies_->rigidbodies.end()) {
-        last_valid_people_bodies_->rigidbodies.push_back(person);
+      if (person_it == last_valid_people_bodies_->rigid_bodies.end()) {
+        last_valid_people_bodies_->rigid_bodies.push_back(person);
       } else {
         *person_it = person;
       }
       
     }
 
-    if (last_valid_people_bodies_->rigidbodies.empty()) {
+    if (last_valid_people_bodies_->rigid_bodies.empty()) {
       RCLCPP_WARN(get_logger(), "No people found in mocap system");
       return;
     }
@@ -180,7 +189,7 @@ PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedP
     auto people_filtered_msg = std::make_unique<people_msgs::msg::People>();
     auto pose_array_msg = std::make_unique<geometry_msgs::msg::PoseArray>();
 
-    for (const auto & person : last_valid_people_bodies_->rigidbodies) {
+    for (const auto & person : last_valid_people_bodies_->rigid_bodies) {
       // Check if the mocap is publishing the person pose and is not zero  
       tf2::Quaternion q;
       tf2::fromMsg(person.pose.orientation, q);
@@ -201,7 +210,7 @@ PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedP
 
       RCLCPP_DEBUG(
           get_logger(),
-          "pose of the person in vicon frame %s \n x: %f \ty: %f \ttheta: %f", person.rigid_body_name.c_str(), 
+          "pose of the person in vicon frame %s \n x: %f \ty: %f \ttheta: %f", person.name.c_str(), 
           person.pose.position.x, person.pose.position.y,
           person.pose.position.z);
 
@@ -215,19 +224,19 @@ PeopleNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedP
       geometry_msgs::msg::TransformStamped person_pose_msg;
       person_pose_msg.header = msg->header;
       person_pose_msg.header.frame_id = map_frame_;
-      person_pose_msg.child_frame_id = person.rigid_body_name;
+      person_pose_msg.child_frame_id = person.name;
       person_pose_msg.transform = tf2::toMsg(map2person);
 
       tf_broadcaster_->sendTransform(person_pose_msg);
 
       auto person_msg = std::make_unique<people_msgs::msg::Person>();
-      fill_person_msg(person.rigid_body_name, *person_pose, msg->header, person_msg);
+      fill_person_msg(person.name, *person_pose, msg->header, person_msg);
 
       // Filtered copy: while a detection is gated, coast the position on the
       // filter prediction so a label swap does not leak into the position.
       people_msgs::msg::Person person_filtered = *person_msg;
       if (velocity_filter_ == "kalman") {
-        auto it = kalman_.find(person.rigid_body_name);
+        auto it = kalman_.find(person.name);
         if (it != kalman_.end() && it->second.coast > 0) {
           person_filtered.position.x = it->second.x.position();
           person_filtered.position.y = it->second.y.position();

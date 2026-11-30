@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "mocap4r2_robot_localization/localization_component.hpp"
-#include "mocap4r2_msgs/msg/rigid_body.hpp"
+#include "mocap4r2_interfaces/msg/rigid_body.hpp"
 
 #include "rclcpp/rclcpp.hpp"
 
@@ -84,7 +84,7 @@ LocalizationNode::LocalizationNode(const rclcpp::NodeOptions & options)
   get_parameter("covariance.pose", pose_covariance_);
   get_parameter("covariance.twist", twist_covariance_);
 
-  rigid_body_sub_ = create_subscription<mocap4r2_msgs::msg::RigidBodies>(
+  rigid_body_sub_ = create_subscription<mocap4r2_interfaces::msg::RigidBodies>(
     rigid_body_topic_, rclcpp::SensorDataQoS(), std::bind(&LocalizationNode::rigid_bodies_callback, this, _1));
 
   odometry_pub_ = create_publisher<nav_msgs::msg::Odometry>(odometry_topic_, 10);
@@ -114,7 +114,7 @@ LocalizationNode::LocalizationNode(const rclcpp::NodeOptions & options)
 }
 
 void
-LocalizationNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::SharedPtr msg)
+LocalizationNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBodies::SharedPtr msg)
 {
   if (!valid_mocap2robot_) { // Find mocap2robot (the mocap object to robot base_link)
     try {
@@ -130,15 +130,15 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::S
   } else {
     // find index for which the rigid body name is the same as the one we are looking for
     auto robot_it = std::find_if(
-      msg->rigidbodies.begin(), msg->rigidbodies.end(),
-      [this](const mocap4r2_msgs::msg::RigidBody & rb) {
-        return rb.rigid_body_name == rigid_body_name_;
+      msg->rigid_bodies.begin(), msg->rigid_bodies.end(),
+      [this](const mocap4r2_interfaces::msg::RigidBody & rb) {
+        return rb.name == rigid_body_name_;
       });
       
-    mocap4r2_msgs::msg::RigidBody::SharedPtr valid_rb;
+    mocap4r2_interfaces::msg::RigidBody::SharedPtr valid_rb;
     // Only ever dereference robot_it after checking it against end(): a subject
     // missing from the frame used to be read before that check.
-    const bool found = robot_it != msg->rigidbodies.end();
+    const bool found = robot_it != msg->rigid_bodies.end();
     // The subject is in the frame but untracked (occluded): its last pose is
     // re-used for the map->odom TF only. The odometry topics are NOT published
     // with it, so their consumers (the swarm workers' stale-pose hold) see the
@@ -148,11 +148,11 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_msgs::msg::RigidBodies::S
     if (found) {
       RCLCPP_DEBUG(get_logger(), "pose x: %f, y: %f, z: %f", robot_it->pose.position.x, robot_it->pose.position.y, robot_it->pose.position.z);
       RCLCPP_DEBUG(get_logger(), "pose qx: %f, qy: %f, qz: %f, qw: %f", robot_it->pose.orientation.x, robot_it->pose.orientation.y, robot_it->pose.orientation.z, robot_it->pose.orientation.w);
-      RCLCPP_DEBUG(get_logger(), "is uninitialized: %d", this->is_uninitialized(robot_it->pose));
+      RCLCPP_DEBUG(get_logger(), "tracking_valid: %d", robot_it->tracking_valid);
     }
-    if (found && !this->is_uninitialized(robot_it->pose)) {
+    if (found && this->is_tracked(*robot_it)) {
       RCLCPP_DEBUG(get_logger(), "Rigid body %s found in mocap system", rigid_body_name_.c_str());
-      valid_rb = std::make_shared<mocap4r2_msgs::msg::RigidBody>(*robot_it);
+      valid_rb = std::make_shared<mocap4r2_interfaces::msg::RigidBody>(*robot_it);
       last_valid_rigid_body_ = valid_rb;
     }
     else if (found && last_valid_rigid_body_ != nullptr)

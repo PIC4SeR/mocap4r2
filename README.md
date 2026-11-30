@@ -34,19 +34,33 @@ research and innovation programme under grant agreement no. 732287.
 ***
 ## Description
 
-This fork allows to read data from Vicon tracker and publish a ROS2 odometry message for a rigid body (atm only a single rigid body is supported). Body poses comes directly from Vicon readings, while linear and angular velocities are computed from differentiation of positions and orientations between 2 timestamps.
-For additional info about angluar velocities computation, see: https://mariogc.com/post/angular-velocity-quaternions/.
+PIC4SeR fork of [MOCAP4ROS2](https://github.com/MOCAP4ROS2-Project/mocap4r2), branch
+`port-2.0`: the upstream **2.0.0** core with the PIC4SeR packages ported onto it.
 
+| Package | Origin |
+|---|---|
+| `mocap4r2_control`, `mocap4r2_marker_viz`, `mocap4r2_robot_gt`, `mocap4r2_sim_driver` | upstream 2.0.0, unmodified |
+| `mocap4r2_robot_localization` | PIC4SeR: `map -> odom` TF and `vicon/odom` / `vicon/odom_filtered` for a robot rigid body |
+| `mocap4r2_people` | PIC4SeR: `U_*` rigid bodies as `people_msgs/People` (`vicon/people`) in the map frame |
 
-## Usage
+Both PIC4SeR nodes offer `velocity_filter: ema | kalman` (constant-velocity Kalman
+with innovation gating, see `params/params.yaml`).
 
-To run the node, use the following command:
+Messages come from `mocap4r2_interfaces` 2.0.0 (`dependency_repos.repos`), which
+replaces `mocap4r2_msgs`. Differences that matter for the PIC4SeR nodes:
 
-`ros2 launch mocap4r2_robot_gt mocap4r2_robot_gt.launch.py`
+* rigid bodies are in `rigid_bodies[]` and named by `name`; the 2.0 Vicon driver
+  uses the **subject name only** (`Jackal`, not `Jackal.Jackal`);
+* an occluded body arrives with `tracking_valid: false` and an identity pose:
+  both nodes treat it as untracked (last valid pose re-used as before).
 
-After construction, the Vicon odometry message is published under `/vicon/odom`, together with the additional frame `base_link_gt` which is the center of the Vicon rigid body.
+Upstream tools (`mocap4r2_tools`, `mocap4r2_gt_tools`, `mocap4r2_motion_tools`) are
+not included; the unmodified upstream branch is tracked locally as `upstream-2.0`.
 
-Note that, with this node, no precise alignment or positioning of the robot is needed. Just place the robot within the cameras workplace and start any localization stuff. To align the computed odometry with the ground truth one obtained from Vicon, you can use the service `/mocap4r2_gt/set_get_origin` with zero arguments, to align `base_link_gt` frame with `odom` frame.
+## Testing without the Vicon
 
+`mocap4r2_sim_driver` publishes synthetic rigid bodies with noise and occlusions:
 
-
+```bash
+ros2 launch mocap4r2_sim_driver sim_driver.launch.yaml rviz:=false
+```

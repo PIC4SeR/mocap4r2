@@ -32,7 +32,7 @@ read -r -a B2R <<<"${BODY_TO_ROBOT:-0 0 0 0 0 0}"
 export ROS_DOMAIN_ID=${REPLAY_DOMAIN_ID:-78}
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 mkdir -p "$OUT"
-for v in old new; do [[ -e "$OUT/$v" ]] && { echo "$OUT/$v exists" >&2; exit 1; }; done
+for v in ${VERSIONS:-old new}; do [[ -e "$OUT/$v" ]] && { echo "$OUT/$v exists" >&2; exit 1; }; done
 
 stop() { for p in "$@"; do kill -INT -- "-$p" 2>/dev/null || true; done
          for p in "$@"; do wait "$p" 2>/dev/null || true; done; }
@@ -92,6 +92,14 @@ run() {  # run <old|new> <setup> <stream topic> <rigid_body_name>
   live=()
 }
 
-run old "$OLD_SETUP" /rigid_bodies "$OLD_BODY"
-run new "$NEW_SETUP" /v2/rigid_bodies "$NEW_BODY"
-echo "done: $OUT/old $OUT/new"
+# VERSIONS="new" with NEW_TOPIC=/rigid_bodies replays a single 2.0 recording
+# (e.g. the driver running on the Vicon PC) without an old stream.
+NEW_TOPIC=${NEW_TOPIC:-/v2/rigid_bodies}
+for v in ${VERSIONS:-old new}; do
+  case $v in
+    old) run old "$OLD_SETUP" /rigid_bodies "$OLD_BODY" ;;
+    new) run new "$NEW_SETUP" "$NEW_TOPIC" "$NEW_BODY" ;;
+    *) echo "unknown version $v" >&2; exit 1 ;;
+  esac
+done
+echo "done: $OUT"

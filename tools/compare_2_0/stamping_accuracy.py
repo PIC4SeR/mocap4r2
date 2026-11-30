@@ -44,6 +44,7 @@ def main():
     ap.add_argument('record_bag')
     ap.add_argument('replays', nargs='+', help='label=replay_dir:old|new')
     ap.add_argument('--body', default='Jackal')
+    ap.add_argument('--topic', default='/v2/rigid_bodies', help='2.0 stream in the record bag')
     ap.add_argument('--rate', type=float, default=100.0)
     ap.add_argument('--half', type=int, default=5, help='reference half window [frames]')
     ap.add_argument('--max-step', type=float, default=0.05,
@@ -53,7 +54,7 @@ def main():
 
     # Recorded 2.0 frames: frame number -> pose (tracked only).
     fr = {}
-    for m in read(a.record_bag, '/v2/rigid_bodies'):
+    for m in read(a.record_bag, a.topic):
         for b in m.rigid_bodies:
             if b.name == a.body and b.tracking_valid:
                 p = b.pose.position
@@ -101,6 +102,8 @@ def main():
     print(f'{"pipeline":22s} {"vx moving":>24s} {"wz moving":>24s} {"vx rest":>24s} {"wz rest":>24s}')
 
     def stat(e):
+        if len(e) == 0:
+            return '-'  # e.g. no motion in the recording
         e = np.abs(e)
         return f'{np.median(e):.4f} / {np.percentile(e, 95):.4f} / {np.sqrt(np.mean(e ** 2)):.4f}'
     for label, est in results.items():

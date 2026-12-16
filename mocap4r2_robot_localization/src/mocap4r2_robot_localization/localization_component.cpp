@@ -58,6 +58,9 @@ LocalizationNode::LocalizationNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("kalman_measurement_noise", 1e-2);
   declare_parameter<double>("kalman_gate", 0.0);
   declare_parameter<int>("kalman_max_coast", 10);
+  // How long map->odom keeps the last tracked offset while the rigid body is
+  // lost (the robot dead-reckons on its odometry); <= 0 publishes nothing then.
+  declare_parameter<double>("max_dead_reckoning_sec", 2.0);
   declare_parameter<std::vector<double>>("init_root2map_xyzrpy", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   declare_parameter<std::vector<double>>("covariance.pose", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   declare_parameter<std::vector<double>>("covariance.twist", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
@@ -75,6 +78,7 @@ LocalizationNode::LocalizationNode(const rclcpp::NodeOptions & options)
   get_parameter("kalman_measurement_noise", kalman_r_);
   get_parameter("kalman_gate", kalman_gate_);
   get_parameter("kalman_max_coast", kalman_max_coast_);
+  map_odom_hold_ = MapOdomHold(get_parameter("max_dead_reckoning_sec").as_double());
   kf_x_.set_noise(kalman_q_, kalman_r_);
   kf_y_.set_noise(kalman_q_, kalman_r_);
   kf_z_.set_noise(kalman_q_, kalman_r_);
@@ -139,11 +143,6 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBod
     // Only ever dereference robot_it after checking it against end(): a subject
     // missing from the frame used to be read before that check.
     const bool found = robot_it != msg->rigid_bodies.end();
-    // The subject is in the frame but untracked (occluded): its last pose is
-    // re-used for the map->odom TF only. The odometry topics are NOT published
-    // with it, so their consumers (the swarm workers' stale-pose hold) see the
-    // pose age instead of a frozen pose under a fresh stamp.
-    bool reused = false;
 
     if (found) {
       RCLCPP_DEBUG(get_logger(), "pose x: %f, y: %f, z: %f", robot_it->pose.position.x, robot_it->pose.position.y, robot_it->pose.position.z);
@@ -154,16 +153,11 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBod
       RCLCPP_DEBUG(get_logger(), "Rigid body %s found in mocap system", rigid_body_name_.c_str());
       valid_rb = std::make_shared<mocap4r2_interfaces::msg::RigidBody>(*robot_it);
       last_valid_rigid_body_ = valid_rb;
-    }
-    else if (found && last_valid_rigid_body_ != nullptr)
-    {
-      RCLCPP_WARN(get_logger(), "Reusing last valid rigid body data for %s", rigid_body_name_.c_str());
-      valid_rb = last_valid_rigid_body_;
-      reused = true;
-    }
-    else
-    {
-      RCLCPP_WARN(get_logger(), "Rigid body %s not found in mocap system", rigid_body_name_.c_str());
+    } else {
+      // Untracked (occluded) or missing from the frame. The odometry topics are
+      // NOT published, so their consumers (the swarm workers' stale-pose hold)
+      // see the pose age instead of a frozen pose under a fresh stamp.
+      publish_held_map2odom(msg->header.stamp, found);
       return;
     }
 
@@ -193,15 +187,7 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBod
     map2odom = map2root_ * root2mocap_ * mocap2odom;
     map2robot = map2root_ * root2mocap_ * mocap2robot_; 
 
-    if (reused) {
-      geometry_msgs::msg::TransformStamped map2odom_msg;
-      map2odom_msg.header.frame_id = map_frame_;
-      map2odom_msg.header.stamp = msg->header.stamp;
-      map2odom_msg.child_frame_id = odom_frame_;
-      map2odom_msg.transform = tf2::toMsg(map2odom);
-      tf_broadcaster_->sendTransform(map2odom_msg);
-      return;
-    }
+    map_odom_hold_.update(map2odom, rclcpp::Time(msg->header.stamp).seconds());
 
     auto odom_msg = std::make_unique<nav_msgs::msg::Odometry>();
     odom_msg->header.frame_id = map_frame_;
@@ -225,6 +211,39 @@ LocalizationNode::rigid_bodies_callback(const mocap4r2_interfaces::msg::RigidBod
   }
 }
 
+
+void
+LocalizationNode::publish_held_map2odom(const builtin_interfaces::msg::Time & stamp, bool found)
+{
+  const double t = rclcpp::Time(stamp).seconds();
+  const double lost = map_odom_hold_.lost_for(t);
+  const char * name = rigid_body_name_.c_str();
+  if (lost < 0.0) {
+    // Never tracked yet: there is no offset to hold. (Pattern of real_test's watchdog.)
+    RCLCPP_WARN(get_logger(), "Rigid body %s not found in mocap system", name);
+    return;
+  }
+  const auto held = map_odom_hold_.hold(t);
+  if (!held) {
+    // Logged on every frame, like the old "Reusing last valid rigid body data":
+    // real_test's watchdog counts it to stop the run.
+    RCLCPP_WARN(
+      get_logger(), "Rigid body %s lost for more than %.1f s: map->odom no longer published",
+      name, map_odom_hold_.max_hold_sec());
+    return;
+  }
+  RCLCPP_WARN_THROTTLE(
+    get_logger(), *get_clock(), 500,
+    "Rigid body %s %s for %.2f s: holding the last map->odom (dead reckoning, up to %.1f s)",
+    name, found ? "untracked" : "missing from the mocap frame", lost,
+    map_odom_hold_.max_hold_sec());
+  geometry_msgs::msg::TransformStamped map2odom_msg;
+  map2odom_msg.header.frame_id = map_frame_;
+  map2odom_msg.header.stamp = stamp;
+  map2odom_msg.child_frame_id = odom_frame_;
+  map2odom_msg.transform = tf2::toMsg(*held);
+  tf_broadcaster_->sendTransform(map2odom_msg);
+}
 
 geometry_msgs::msg::Pose
 LocalizationNode::get_pose_from_vector(const std::vector<double> & init_pos)

@@ -54,6 +54,12 @@ if(BUILD_TESTING)
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(tf2 REQUIRED)
+  ament_add_gtest(test_map_odom_hold test/test_map_odom_hold.cpp)
+  target_include_directories(test_map_odom_hold PRIVATE include)
+  ament_target_dependencies(test_map_odom_hold tf2)
 endif()
 
 ament_package()

@@ -32,6 +32,7 @@
 
 #include "mocap4r2_interfaces/msg/rigid_bodies.hpp"
 #include "mocap4r2_robot_localization/cv_kalman.hpp"
+#include "mocap4r2_robot_localization/map_odom_hold.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 
@@ -56,6 +57,10 @@ protected:
     const auto & q = rb.pose.orientation;
     return rb.tracking_valid && (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-6;
   }
+
+  // map->odom while the rigid body is untracked or missing: the last tracked
+  // offset for up to max_dead_reckoning_sec (see MapOdomHold), then nothing.
+  void publish_held_map2odom(const builtin_interfaces::msg::Time & stamp, bool found);
 
   void compute_odometry(
     const tf2::Transform & root2robot_tf,
@@ -113,6 +118,8 @@ protected:
   bool velocity_initialized_{false};
 
   bool valid_mocap2robot_{false};
+
+  MapOdomHold map_odom_hold_;
 
   std::vector<double> pose_covariance_;
   std::vector<double> twist_covariance_;
